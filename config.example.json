@@ -1,0 +1,36 @@
+{
+  "station": "KBDU",
+  "latitude": 40.0394,
+  "longitude": -105.2258,
+  "nws_user_agent": "WindDetector/1.0 (home holiday-lights script)",
+
+  "lights_on": "16:30",
+  "lights_off": "21:30",
+  "forecast_lead_minutes": 60,
+  "monitor_start": "16:33",
+  "monitor_end": "21:28",
+  "max_observation_age_minutes": 75,
+
+  "wu_stations": {"KCOBOULD123": "Yard station", "KCOBOULD456": "Neighbor station"},
+  "wu_api_key": "PASTE-YOUR-WUNDERGROUND-API-KEY",
+  "wu_max_age_minutes": 15,
+
+  "govee_api_key": "PASTE-YOUR-GOVEE-API-KEY",
+  "outlets": {
+    "inflatables": {"label": "Lawn inflatables", "device_name": "LAWN PLUG NAME", "socket": 2, "max_gust_mph": 15},
+    "tree":        {"label": "Christmas tree",   "device_name": "LAWN PLUG NAME", "socket": 1, "max_gust_mph": 20},
+    "house":       {"label": "House lights",     "device_name": "Christmas lights", "socket": 1, "max_gust_mph": 25},
+    "lawn_power":  {"label": "Lawn power (extension cord)", "device_name": "Christmas lights", "socket": 2, "max_gust_mph": 20,
+                    "powers": ["inflatables", "tree"]}
+  },
+
+  "email": {
+    "smtp_host": "smtp.mail.yahoo.com",
+    "smtp_port": 465,
+    "use_ssl": true,
+    "username": "you@yahoo.com",
+    "password": "YAHOO-APP-PASSWORD",
+    "from": "you@yahoo.com",
+    "to": ["you@yahoo.com"]
+  }
+}
