@@ -4,3 +4,4 @@ state.json.tmp
 winddetector.log*
 __pycache__/
 .DS_Store
+winddetector.lock

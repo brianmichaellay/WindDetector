@@ -5,15 +5,22 @@ and emails you about it.
 
 | Time | What happens |
 |---|---|
-| 3:30pm | Emails the forecast max gust for 4:30–9:30pm. If it's over 15 mph, the inflatables are kept off tonight. |
+| 3:33pm | Emails a **prediction** from the forecast max gust for 4:30–9:30pm. Nothing is decided yet. |
+| 4:33pm | Waits for the lawn plug to come online (up to `online_wait_seconds`), checks live wind, turns on the tree (≤ 20 mph) and inflatables (≤ 15 mph), and emails the decision. |
 | 4:33–9:28pm, every 5 min | Checks the latest gust from the Weather Underground stations and KBDU and uses the highest one. Over 15 mph → inflatables off. Over 20 → tree off, then the lawn power (Christmas lights socket 2, the extension cord) off. Over 25 → house lights off. Emails you when anything is shut off. |
+| 9:28pm | Turns the tree and inflatables off, before the Govee timer cuts the lawn power at 9:30. |
 
 Anything shut off by wind **stays off for the rest of the night** (no inflating/deflating cycles).
-The Govee app timers still handle the normal on/off times, so if the Synology is down your lights behave as before.
+When the prediction says gusts will exceed the limit of an outlet that's still on, each 5-minute run keeps
+checking every `windy_check_seconds` (60) for up to `windy_run_seconds` (240, i.e. 4 checks), so the wind is checked about
+every minute. A lock file stops runs from overlapping.
+The "Christmas lights" plug (house + lawn power) keeps its Govee app timers (on 4:30pm, off 9:30pm). The lawn
+plug has **no** Govee timers; outlets marked `"script_controlled": true` are switched on and off by the script.
+If the Synology is down, the house and lawn lights still run on schedule but the tree and inflatables stay off.
 Once the tree and inflatables are off, the extension cord to the lawn is de-energized too; the script
 then stops trying to reach the (now unpowered) lawn plug.
 
-Live wind comes from two sources, and the higher reading wins:
+Live wind comes from these sources, and the highest reading wins:
 - your Weather Underground stations (`wu_stations`, each ignored if its reading is over 15 minutes old)
 - the National Weather Service (`api.weather.gov`) for KBDU, the same airport sensor WindAlert shows
   for Boulder Muni (ignored if over 75 minutes old). WindAlert itself has no public API.
@@ -47,18 +54,12 @@ The forecast email uses the NWS forecast. Weather Underground API key: wundergro
    Test control while the lights are on: `python3 winddetector.py off inflatables`, then `on inflatables`.
 6. **Task Scheduler**: Control Panel → Task Scheduler → Create → Scheduled Task → User-defined script.
    - General: user `root` (or your admin user)
-   - Schedule: run daily; first run time **15:33**, repeat **every 5 minutes**, last run time **21:23**
+   - Schedule: run daily; first run time **15:33**, repeat **every 5 minutes**, last run time **21:28**
    - Task Settings → Run command:
      `python3 /volume1/scripts/WindDetector/winddetector.py run`
 
-   Starting at :33 makes the first check land at 4:33pm, just after the lawn plug turns on at 4:32.
-   The forecast goes out on the first run (3:33pm).
+   Starting at :33 makes the first check land at 4:33pm, after the lawn plug gets power at 4:30, and the
+   last run at 9:28pm turns the lawn outlets off. The forecast goes out on the first run (3:33pm).
+7. In the Govee app, delete the lawn plug's timers (the script replaces them).
 
 Logs go to `winddetector.log`. Tonight's decisions are in `state.json`. Delete that file to reset today.
-
-## Optional: stop the inflatables blipping on windy nights
-
-When the forecast keeps the inflatables off, the Govee timer still turns them on at 4:32 and the script
-turns them off at 4:33. To avoid that, remove the inflatables socket from the Govee app's 4:32 timer and
-add `"script_turns_on": true` to the `inflatables` outlet in `config.json`. The script will then turn them
-on at 4:33 only when allowed. Keep the 9:28 off timer as is.

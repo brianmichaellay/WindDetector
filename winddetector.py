@@ -13,6 +13,7 @@ Other commands: forecast, status, list-devices, test-email, off <outlet>, on <ou
 Python 3.8+ standard library only (works with DSM 7's built-in python3).
 """
 import argparse
+import fcntl
 import json
 import logging
 import logging.handlers
@@ -21,6 +22,7 @@ import re
 import smtplib
 import ssl
 import sys
+import time
 import uuid
 from datetime import datetime, timedelta
 from email.message import EmailMessage
@@ -205,6 +207,29 @@ class Govee:
                 return d
         raise LookupError("No Govee device named %r (run list-devices)" % name)
 
+    def is_online(self, name):
+        d = self.find(name)
+        resp = self._call("/device/state", {"requestId": str(uuid.uuid4()),
+                                            "payload": {"sku": d["sku"], "device": d["device"]}})
+        for c in resp["payload"]["capabilities"]:
+            if c["instance"] == "online":
+                return bool(c["state"]["value"])
+        return True
+
+    def wait_online(self, name, seconds):
+        """Polls until the plug reports online (it reconnects ~a minute after getting power)."""
+        deadline = time.time() + seconds
+        while True:
+            try:
+                if self.is_online(name):
+                    return True
+            except Exception as e:
+                log.warning("Could not check whether %s is online: %s", name, e)
+            if time.time() >= deadline:
+                log.warning("%s is still offline", name)
+                return False
+            time.sleep(15)
+
     def set_outlet(self, outlet, on):
         d = self.find(outlet["device_name"])
         capability = {
@@ -275,7 +300,7 @@ def load_state():
             return state
     except (OSError, ValueError):
         pass
-    return {"date": today, "forecast_done": False, "inflatables_allowed": True, "outlets": {}}
+    return {"date": today, "forecast_done": False, "outlets": {}}
 
 
 def save_state(state):
@@ -292,13 +317,10 @@ def fmt_mph(v):
 
 
 def do_forecast(cfg, state, dry_run):
+    """Prediction email only; the real decision is made from live wind when the lights turn on."""
     fc = get_forecast(cfg)
-    limit = cfg["outlets"]["inflatables"]["max_gust_mph"]
     gust = fc["gust"] if fc["gust"] is not None else fc["speed"]
-    allowed = gust is None or gust <= limit
-    state.update(forecast_done=True, inflatables_allowed=allowed, forecast_gust_mph=gust)
-    if not allowed:
-        state["outlets"]["inflatables"] = {"tripped": True, "reason": "forecast", "off_ok": False}
+    state.update(forecast_done=True, forecast_gust_mph=gust)
 
     window = "%s-%s" % (fc["start"].strftime("%-I:%M%p").lower(), fc["end"].strftime("%-I:%M%p").lower())
     lines = [
@@ -306,24 +328,25 @@ def do_forecast(cfg, state, dry_run):
         "  Max gusts:          %s" % fmt_mph(fc["gust"]),
         "  Max sustained wind: %s" % fmt_mph(fc["speed"]),
         "",
-        ("Inflatables WILL be turned on tonight." if allowed else
-         "Inflatables will NOT be turned on tonight (forecast gusts above %d mph)." % limit),
+        "Prediction:",
     ]
-    for key, o in cfg["outlets"].items():
-        if key != "inflatables" and gust is not None and gust > o["max_gust_mph"]:
-            lines.append("Heads up: forecast gusts exceed the %s limit (%d mph); it will likely be shut off."
-                         % (o["label"], o["max_gust_mph"]))
-    lines += ["", "Live gusts will be checked every 5 minutes while the lights are on."]
-    subject = "Wind tonight: gusts to %s - inflatables %s" % (fmt_mph(gust), "ON" if allowed else "OFF")
+    for o in cfg["outlets"].values():
+        likely_on = gust is None or gust <= o["max_gust_mph"]
+        lines.append("  %-28s likely %s (limit %d mph)" % (o["label"] + ":", "ON" if likely_on else "OFF",
+                                                         o["max_gust_mph"]))
+    lines += ["", "The final decision is made from live wind at %s, just before the lawn lights turn on."
+              % today_at(parse_hhmm(cfg["monitor_start"])).strftime("%-I:%M%p").lower(),
+              "Live gusts are then checked every 5 minutes while the lights are on."]
+    likely = gust is None or gust <= cfg["outlets"]["inflatables"]["max_gust_mph"]
+    subject = "Wind prediction tonight: gusts to %s - inflatables likely %s" % (fmt_mph(gust), "ON" if likely else "OFF")
     send_email(cfg, subject, "\n".join(lines), dry_run)
 
 
 def forecast_failed(cfg, state, err, dry_run):
-    state.update(forecast_done=True, inflatables_allowed=True)
-    send_email(cfg, "Wind forecast unavailable - inflatables left ON",
-               "Could not get tonight's wind forecast (%s).\n\nThe inflatables will come on as scheduled; "
-               "live gusts are still checked every 5 minutes and will shut things off if needed." % err,
-               dry_run)
+    state.update(forecast_done=True)
+    send_email(cfg, "Wind prediction unavailable",
+               "Could not get tonight's wind forecast (%s).\n\nThe decision to turn on the lawn lights will "
+               "still be made from live wind when the lights come on." % err, dry_run)
 
 
 def unpowered(cfg, state, key):
@@ -345,16 +368,73 @@ def do_monitor(cfg, state, dry_run):
             st["off_ok"] = switch(govee, outlets[key], False, dry_run)
 
     readings = get_wind_readings(cfg)
-    if readings:
-        check_gust(cfg, state, govee, readings, dry_run)
-    else:
+    if not readings:
         log.error("No wind readings available; leaving outlets as they are")
+        return
+    if not state.get("lights_on_done"):
+        lights_on_decision(cfg, state, govee, readings, dry_run)
+    check_gust(cfg, state, govee, readings, dry_run)
 
-    # Outlets the script itself turns on (instead of the Govee app timer), when allowed.
-    for key, o in outlets.items():
-        st = state["outlets"].setdefault(key, {})
-        if o.get("script_turns_on") and not st.get("tripped") and not st.get("on_ok"):
+    # Retry script-controlled outlets whose turn-on command failed.
+    if state.get("lights_on_done"):
+        for key, o in outlets.items():
+            st = state["outlets"].setdefault(key, {})
+            if o.get("script_controlled") and not st.get("tripped") and not st.get("on_ok"):
+                st["on_ok"] = switch(govee, o, True, dry_run)
+
+
+def lights_on_decision(cfg, state, govee, readings, dry_run):
+    """Decide from live wind which script-controlled outlets to turn on tonight, and email the result.
+
+    Waits for their plug to come online first, since it only gets power when the lights come on.
+    """
+    outlets = cfg["outlets"]
+    controlled = [k for k, o in outlets.items() if o.get("script_controlled")]
+    for name in sorted(set(outlets[k]["device_name"] for k in controlled)):
+        if not dry_run and not govee.wait_online(name, cfg["online_wait_seconds"]):
+            if not state.get("offline_emailed"):
+                state["offline_emailed"] = True
+                send_email(cfg, "Lawn plug offline - lawn lights not on yet",
+                           "The %s plug hasn't come online, so the tree and inflatables haven't been turned "
+                           "on. The script will keep trying every 5 minutes." % name, dry_run)
+            return
+        readings = get_wind_readings(cfg) or readings  # waiting may have taken a while
+
+    source, gust, observed_at = max(readings, key=lambda r: r[1])
+    lines = []
+    for key in controlled:
+        o, st = outlets[key], state["outlets"].setdefault(key, {})
+        if gust > o["max_gust_mph"]:
+            # Make sure it's off, in case the plug came back on in its last state.
+            st.update(tripped=True, reason="lights-on", gust_mph=round(gust, 1),
+                      off_ok=switch(govee, o, False, dry_run), on_ok=False)
+            lines.append("  %-20s OFF (limit %d mph)" % (o["label"] + ":", o["max_gust_mph"]))
+        else:
             st["on_ok"] = switch(govee, o, True, dry_run)
+            lines.append("  %-20s %s" % (o["label"] + ":", "ON" if st["on_ok"] else
+                                         "FAILED to turn on - retrying every 5 minutes"))
+    state["lights_on_done"] = True
+
+    summary = ", ".join("%s %s" % (outlets[k]["label"].lower(), "ON" if not state["outlets"][k].get("tripped")
+                                   else "OFF") for k in controlled)
+    send_email(cfg, "Lights on: %s (gusts %.0f mph)" % (summary, gust),
+               "Highest gust right now: %.0f mph from %s.\n\nTonight:\n%s\n\nAll readings:\n%s\n\n"
+               "Live gusts will be checked every 5 minutes while the lights are on."
+               % (gust, source, "\n".join(lines), describe(readings)), dry_run)
+
+
+def do_evening_off(cfg, state, dry_run):
+    """Turn off script-controlled outlets at monitor_end, before their upstream power is cut.
+
+    Otherwise they would come back on by themselves when power returns the next evening.
+    """
+    govee = Govee(cfg["govee_api_key"])
+    for key, o in cfg["outlets"].items():
+        st = state["outlets"].setdefault(key, {})
+        already_off = st.get("tripped") and st.get("off_ok")
+        if (o.get("script_controlled") and not st.get("evening_off_ok") and not already_off
+                and not unpowered(cfg, state, key)):
+            st["evening_off_ok"] = switch(govee, o, False, dry_run)
 
 
 def describe(readings):
@@ -385,7 +465,9 @@ def check_gust(cfg, state, govee, readings, dry_run):
     if tripped:
         lines = []
         for key in tripped:
-            if state["outlets"][key]["off_ok"]:
+            if outlets[key].get("script_controlled") and not state["outlets"][key].get("on_ok"):
+                result = "kept OFF (not turned on tonight)"
+            elif state["outlets"][key]["off_ok"]:
                 result = "turned OFF"
             elif unpowered(cfg, state, key):
                 result = "didn't respond, but its power has been cut"
@@ -399,7 +481,24 @@ def check_gust(cfg, state, govee, readings, dry_run):
         send_email(cfg, "Wind shutoff: gusts %.0f mph" % gust, body, dry_run)
 
 
+def windy_predicted(cfg, state):
+    """True when the forecast gust exceeds the limit of any outlet that is still on."""
+    gust = state.get("forecast_gust_mph")
+    limits = [o["max_gust_mph"] for k, o in cfg["outlets"].items()
+              if not state["outlets"].get(k, {}).get("tripped")]
+    return gust is not None and bool(limits) and gust > min(limits)
+
+
 def cmd_run(cfg, dry_run):
+    # Windy-night runs last several minutes; never let two runs overlap.
+    lock = open(os.path.join(HERE, "winddetector.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log.warning("Previous run still in progress; skipping")
+        return
+
+    started = time.time()
     state = load_state()
     now = datetime.now()
     lights_on = today_at(parse_hhmm(cfg["lights_on"])).replace(tzinfo=None)
@@ -418,6 +517,17 @@ def cmd_run(cfg, dry_run):
 
     if monitor_start <= now.time() < monitor_end:
         do_monitor(cfg, state, dry_run)
+        # On a predicted-windy night, keep checking every windy_check_seconds until shortly
+        # before the next scheduled (5-minute) run starts.
+        interval = cfg["windy_check_seconds"]
+        while (windy_predicted(cfg, state) and time.time() - started + interval < cfg["windy_run_seconds"]
+               and (datetime.now() + timedelta(seconds=interval)).time() < monitor_end):
+            if not dry_run:
+                save_state(state)
+            time.sleep(interval)
+            do_monitor(cfg, state, dry_run)
+    elif monitor_end <= now.time() < parse_hhmm(cfg["lights_off"]):
+        do_evening_off(cfg, state, dry_run)
 
     if not dry_run:
         save_state(state)

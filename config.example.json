@@ -9,6 +9,9 @@
   "forecast_lead_minutes": 60,
   "monitor_start": "16:33",
   "monitor_end": "21:28",
+  "online_wait_seconds": 120,
+  "windy_check_seconds": 60,
+  "windy_run_seconds": 240,
   "max_observation_age_minutes": 75,
 
   "wu_stations": {"KCOBOULD123": "Yard station", "KCOBOULD456": "Neighbor station"},
@@ -17,8 +20,8 @@
 
   "govee_api_key": "PASTE-YOUR-GOVEE-API-KEY",
   "outlets": {
-    "inflatables": {"label": "Lawn inflatables", "device_name": "LAWN PLUG NAME", "socket": 2, "max_gust_mph": 15},
-    "tree":        {"label": "Christmas tree",   "device_name": "LAWN PLUG NAME", "socket": 1, "max_gust_mph": 20},
+    "inflatables": {"label": "Lawn inflatables", "device_name": "LAWN PLUG NAME", "socket": 2, "max_gust_mph": 15, "script_controlled": true},
+    "tree":        {"label": "Christmas tree",   "device_name": "LAWN PLUG NAME", "socket": 1, "max_gust_mph": 20, "script_controlled": true},
     "house":       {"label": "House lights",     "device_name": "Christmas lights", "socket": 1, "max_gust_mph": 25},
     "lawn_power":  {"label": "Lawn power (extension cord)", "device_name": "Christmas lights", "socket": 2, "max_gust_mph": 20,
                     "powers": ["inflatables", "tree"]}
