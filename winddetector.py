@@ -146,8 +146,26 @@ def get_station_gust(cfg):
     return None
 
 
-def get_wu_gust(cfg, station_id):
-    """(mph, observed_at) from a Weather Underground personal station, or None if offline/stale."""
+def get_wu_recent_gust(cfg, station_id):
+    """Highest gust (mph) in the station's 5-minute history blocks that ended in the last
+    wu_lookback_minutes, so gusts between checks aren't missed. None if there are none."""
+    url = ("https://api.weather.com/v2/pws/observations/all/1day?stationId=%s&format=json&units=e"
+           "&numericPrecision=decimal&apiKey=%s" % (station_id, cfg["wu_api_key"]))
+    with urlopen(Request(url), timeout=20) as resp:
+        body = resp.read().decode()
+    if not body.strip():
+        return None
+    since = datetime.now().astimezone() - timedelta(minutes=cfg["wu_lookback_minutes"])
+    gusts = [o["imperial"]["windgustHigh"] for o in json.loads(body)["observations"]
+             if parse_iso(o["obsTimeUtc"]) >= since and o["imperial"]["windgustHigh"] is not None]
+    return max(gusts) if gusts else None
+
+
+def get_wu_gust(cfg, station_id, lookback=False):
+    """(mph, observed_at) from a Weather Underground personal station, or None if offline/stale.
+
+    With lookback, also counts the highest gust of the last few minutes (see get_wu_recent_gust).
+    """
     url = ("https://api.weather.com/v2/pws/observations/current?stationId=%s&format=json&units=e"
            "&numericPrecision=decimal&apiKey=%s" % (station_id, cfg["wu_api_key"]))
     with urlopen(Request(url), timeout=20) as resp:
@@ -162,12 +180,19 @@ def get_wu_gust(cfg, station_id):
         log.warning("Weather station %s reading is stale (%s old)", station_id, age)
         return None
     vals = [v for v in (obs["imperial"]["windGust"], obs["imperial"]["windSpeed"]) if v is not None]
+    if lookback:
+        try:
+            recent = get_wu_recent_gust(cfg, station_id)
+            if recent is not None:
+                vals.append(recent)
+        except Exception as e:
+            log.warning("Could not read recent gusts for %s: %s", station_id, e)
     return (max(vals), observed_at) if vals else None
 
 
-def get_wind_readings(cfg):
+def get_wind_readings(cfg, lookback=False):
     """[(source label, mph, observed_at)] from every source currently available."""
-    sources = [("%s (%s)" % (name, sid), lambda c, sid=sid: get_wu_gust(c, sid))
+    sources = [("%s (%s)" % (name, sid), lambda c, sid=sid: get_wu_gust(c, sid, lookback))
                for sid, name in cfg.get("wu_stations", {}).items()]
     sources.append(("Boulder Muni (%s)" % cfg["station"], get_station_gust))
     readings = []
@@ -358,7 +383,7 @@ def unpowered(cfg, state, key):
     return False
 
 
-def do_monitor(cfg, state, dry_run):
+def do_monitor(cfg, state, dry_run, lookback=True):
     govee = Govee(cfg["govee_api_key"])
     outlets = cfg["outlets"]
 
@@ -367,7 +392,7 @@ def do_monitor(cfg, state, dry_run):
         if st.get("tripped") and not st.get("off_ok") and not unpowered(cfg, state, key):
             st["off_ok"] = switch(govee, outlets[key], False, dry_run)
 
-    readings = get_wind_readings(cfg)
+    readings = get_wind_readings(cfg, lookback)
     if not readings:
         log.error("No wind readings available; leaving outlets as they are")
         return
@@ -398,7 +423,7 @@ def lights_on_decision(cfg, state, govee, readings, dry_run):
                            "The %s plug hasn't come online, so the tree and inflatables haven't been turned "
                            "on. The script will keep trying every 5 minutes." % name, dry_run)
             return
-        readings = get_wind_readings(cfg) or readings  # waiting may have taken a while
+        readings = get_wind_readings(cfg, lookback=True) or readings  # waiting may have taken a while
 
     source, gust, observed_at = max(readings, key=lambda r: r[1])
     lines = []
@@ -525,7 +550,7 @@ def cmd_run(cfg, dry_run):
             if not dry_run:
                 save_state(state)
             time.sleep(interval)
-            do_monitor(cfg, state, dry_run)
+            do_monitor(cfg, state, dry_run, lookback=False)
     elif monitor_end <= now.time() < parse_hhmm(cfg["lights_off"]):
         do_evening_off(cfg, state, dry_run)
 
@@ -537,7 +562,7 @@ def cmd_status(cfg):
     fc = get_forecast(cfg)
     print("Forecast %s-%s: gusts %s, sustained %s" % (
         fc["start"].strftime("%H:%M"), fc["end"].strftime("%H:%M"), fmt_mph(fc["gust"]), fmt_mph(fc["speed"])))
-    readings = get_wind_readings(cfg)
+    readings = get_wind_readings(cfg, lookback=True)
     print("Latest wind/gust:\n%s" % (describe(readings) if readings else "  unavailable"))
     print("Today's state: %s" % json.dumps(load_state(), indent=2))
 

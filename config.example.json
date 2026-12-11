@@ -17,6 +17,7 @@
   "wu_stations": {"KCOBOULD123": "Yard station", "KCOBOULD456": "Neighbor station"},
   "wu_api_key": "PASTE-YOUR-WUNDERGROUND-API-KEY",
   "wu_max_age_minutes": 15,
+  "wu_lookback_minutes": 10,
 
   "govee_api_key": "PASTE-YOUR-GOVEE-API-KEY",
   "outlets": {
