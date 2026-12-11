@@ -5,10 +5,10 @@ and emails you about it.
 
 | Time | What happens |
 |---|---|
-| 3:33pm | Emails a **prediction** from the forecast max gust for 4:30–9:30pm. Nothing is decided yet. |
-| 4:33pm | Waits for the lawn plug to come online (up to `online_wait_seconds`), checks live wind, turns on the tree (≤ 20 mph) and inflatables (≤ 15 mph), and emails the decision. |
-| 4:33–9:28pm, every 5 min | Checks the latest gust from the Weather Underground stations and KBDU and uses the highest one. Over 15 mph → inflatables off. Over 20 → tree off, then the lawn power (Christmas lights socket 2, the extension cord) off. Over 25 → house lights off. Emails you when anything is shut off. |
-| 9:28pm | Turns the tree and inflatables off, before the Govee timer cuts the lawn power at 9:30. |
+| 3:30pm | Emails a **prediction** from the forecast max gust for 4:30–9:30pm. Nothing is decided yet. |
+| 4:35pm | Waits for the lawn plug to come online (up to `online_wait_seconds`), checks live wind, turns on the tree (≤ 20 mph) and inflatables (≤ 15 mph), and emails the decision. |
+| 4:35–9:25pm, every 5 min | Checks the latest gust from the Weather Underground stations and KBDU and uses the highest one. Over 15 mph → inflatables off. Over 20 → tree off, then the lawn power (Christmas lights socket 2, the extension cord) off. Over 25 → house lights off. Emails you when anything is shut off. |
+| 9:25pm | Turns the tree and inflatables off, before the Govee timer cuts the lawn power at 9:30. |
 
 Anything shut off by wind **stays off for the rest of the night** (no inflating/deflating cycles).
 When the prediction says gusts will exceed the limit of an outlet that's still on, each 5-minute run keeps
@@ -54,12 +54,13 @@ The forecast email uses the NWS forecast. Weather Underground API key: wundergro
    Test control while the lights are on: `python3 winddetector.py off inflatables`, then `on inflatables`.
 6. **Task Scheduler**: Control Panel → Task Scheduler → Create → Scheduled Task → User-defined script.
    - General: user `root` (or your admin user)
-   - Schedule: run daily; first run time **15:33**, repeat **every 5 minutes**, last run time **21:28**
+   - Schedule: run daily; first run time **15:00**, repeat **every 5 minutes**, last run time **21:30**
    - Task Settings → Run command:
      `python3 /volume1/scripts/WindDetector/winddetector.py run`
 
-   Starting at :33 makes the first check land at 4:33pm, after the lawn plug gets power at 4:30, and the
-   last run at 9:28pm turns the lawn outlets off. The forecast goes out on the first run (3:33pm).
+   Runs land on :00/:05. The prediction goes out at 3:30pm, the lights-on decision is at 4:35pm
+   (`monitor_start`, after the lawn plug gets power at 4:30), and the 9:25pm run (`monitor_end`) turns
+   the lawn outlets off before the Govee timer cuts their power at 9:30.
 7. In the Govee app, delete the lawn plug's timers (the script replaces them).
 
 Logs go to `winddetector.log`. Tonight's decisions are in `state.json`. Delete that file to reset today.
