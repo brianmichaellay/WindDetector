@@ -6,9 +6,9 @@
 
   "lights_on": "16:30",
   "lights_off": "21:30",
-  "forecast_lead_minutes": 60,
-  "monitor_start": "16:35",
-  "monitor_end": "21:25",
+  "forecast_lead_minutes": 61,
+  "monitor_start": "16:34",
+  "monitor_end": "21:24",
   "online_wait_seconds": 120,
   "windy_check_seconds": 60,
   "windy_run_seconds": 240,

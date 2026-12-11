@@ -58,7 +58,7 @@ The forecast email uses the NWS forecast. Weather Underground API key: wundergro
    - Task Settings → Run command:
      `python3 /volume1/scripts/WindDetector/winddetector.py run`
 
-   Runs land on :00/:05. The prediction goes out at 3:30pm, the lights-on decision is at 4:35pm
+   Runs land on :00/:05. The prediction goes out at 3:30pm, the lights-on decision is at 4:35pm (cutoffs are set a minute early for slack)
    (`monitor_start`, after the lawn plug gets power at 4:30), and the 9:25pm run (`monitor_end`) turns
    the lawn outlets off before the Govee timer cuts their power at 9:30.
 7. In the Govee app, delete the lawn plug's timers (the script replaces them).
