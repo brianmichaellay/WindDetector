@@ -13,6 +13,9 @@ and emails you about it.
 Outlets with `restore_after_minutes` (inflatables, tree, lawn power) **come back on after 30 minutes without a
 reading over their limit**; lawn power is restored first so the lawn plug can reconnect. Others (house lights)
 stay off for the rest of the night. You get an email each time something is shut off or comes back on.
+If no station has a usable reading for `no_data_minutes` (15), you get an email and outlets with
+`shutoff_without_data` (the inflatables) are turned off; when readings return you get another email and they come
+back on after the usual 30 minutes of calm. Lawn outlets aren't turned on at 4:35 until wind data is available.
 When the prediction says gusts will exceed the inflatables' limit (`fast_checks`) and they're on, each 5-minute run keeps
 checking every `windy_check_seconds` (60) for up to `windy_run_seconds` (240, i.e. 4 checks), so the wind is checked about
 every minute. A lock file stops runs from overlapping.

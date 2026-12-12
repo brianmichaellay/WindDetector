@@ -394,8 +394,10 @@ def do_monitor(cfg, state, dry_run, lookback=True):
 
     readings = get_wind_readings(cfg, lookback)
     if not readings:
-        log.error("No wind readings available; leaving outlets as they are")
+        handle_no_data(cfg, state, govee, dry_run)
         return
+    if state.get("no_data_since"):
+        data_returned(cfg, state, readings, dry_run)
     if not state.get("lights_on_done"):
         lights_on_decision(cfg, state, govee, readings, dry_run)
     check_gust(cfg, state, govee, readings, dry_run)
@@ -407,6 +409,51 @@ def do_monitor(cfg, state, dry_run, lookback=True):
             st = state["outlets"].setdefault(key, {})
             if o.get("script_controlled") and not st.get("tripped") and not st.get("on_ok"):
                 st["on_ok"] = switch(govee, o, True, dry_run)
+
+
+def handle_no_data(cfg, state, govee, dry_run):
+    """After no_data_minutes without any wind reading, email and switch off shutoff_without_data outlets."""
+    now = datetime.now()
+    state.setdefault("no_data_since", now.isoformat(timespec="seconds"))
+    log.error("No wind readings available (since %s)", state["no_data_since"])
+    if state.get("no_data_alerted"):
+        return
+    if now - datetime.fromisoformat(state["no_data_since"]) < timedelta(minutes=cfg["no_data_minutes"]):
+        return
+    state["no_data_alerted"] = True
+    lines = []
+    for key, o in cfg["outlets"].items():
+        st = state["outlets"].setdefault(key, {})
+        if not o.get("shutoff_without_data") or st.get("tripped") or not st.get("on_ok"):
+            continue
+        ok = switch(govee, o, False, dry_run)
+        st.update(tripped=True, reason="no-data", at=now.isoformat(timespec="seconds"), off_ok=ok)
+        lines.append("  %s: %s" % (o["label"], "turned OFF" if ok else "FAILED to turn off - retrying every 5 minutes"))
+    if not state.get("lights_on_done"):
+        lines.append("  The tree and inflatables haven't been turned on yet; they'll wait for wind data.")
+    send_email(cfg, "Wind data unavailable" + (" - inflatables off" if any("OFF" in l for l in lines) else ""),
+               "No wind readings from any station for %d minutes (since %s).\n\n%s\n\n"
+               "You'll get another email when readings are back."
+               % (cfg["no_data_minutes"], datetime.fromisoformat(state["no_data_since"]).strftime("%-I:%M%p").lower(),
+                  "\n".join(lines) or "  Nothing needed switching off."), dry_run)
+
+
+def data_returned(cfg, state, readings, dry_run):
+    """Wind data is back: outlets switched off for lack of data start their calm timer now."""
+    now = datetime.now().isoformat(timespec="seconds")
+    waiting = []
+    for key, st in state["outlets"].items():
+        if st.get("tripped") and st.get("reason") == "no-data":
+            st["last_over_at"] = now
+            waiting.append(cfg["outlets"][key])
+    if state.get("no_data_alerted"):
+        body = "Wind readings are available again.\n\nAll readings:\n%s" % describe(readings)
+        if waiting:
+            body += ("\n\n%s will come back on after %d minutes without gusts over the limit."
+                     % (", ".join(o["label"] for o in waiting), waiting[0].get("restore_after_minutes", 0)))
+        send_email(cfg, "Wind data back", body, dry_run)
+    state.pop("no_data_since", None)
+    state.pop("no_data_alerted", None)
 
 
 def lights_on_decision(cfg, state, govee, readings, dry_run):
@@ -475,7 +522,7 @@ def restore_calm_outlets(cfg, state, govee, readings, dry_run):
     for key, o in outlets.items():
         st = state["outlets"].get(key, {})
         mins = o.get("restore_after_minutes")
-        if not mins or not st.get("tripped") or st.get("reason") not in ("gust", "lights-on"):
+        if not mins or not st.get("tripped") or st.get("reason") not in ("gust", "lights-on", "no-data"):
             continue
         if not (st.get("last_over_at") or st.get("at")):  # saved by an older version: start the timer now
             st["last_over_at"] = now.isoformat(timespec="seconds")

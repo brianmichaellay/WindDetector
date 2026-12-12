@@ -11,6 +11,7 @@
   "monitor_end": "21:24",
   "online_wait_seconds": 120,
   "windy_check_seconds": 60,
+  "no_data_minutes": 15,
   "windy_run_seconds": 240,
   "max_observation_age_minutes": 75,
 
@@ -22,7 +23,8 @@
   "govee_api_key": "PASTE-YOUR-GOVEE-API-KEY",
   "outlets": {
     "inflatables": {"label": "Lawn inflatables", "device_name": "LAWN PLUG NAME", "socket": 2, "max_gust_mph": 15, "script_controlled": true,
-                    "restore_after_minutes": 30, "fast_checks": true},
+                    "restore_after_minutes": 30, "fast_checks": true,
+                    "shutoff_without_data": true},
     "tree":        {"label": "Christmas tree",   "device_name": "LAWN PLUG NAME", "socket": 1, "max_gust_mph": 20, "script_controlled": true,
                     "restore_after_minutes": 30},
     "house":       {"label": "House lights",     "device_name": "Christmas lights", "socket": 1, "max_gust_mph": 25},
