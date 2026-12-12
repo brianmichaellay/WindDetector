@@ -27,7 +27,7 @@
                     "shutoff_without_data": true},
     "tree":        {"label": "Christmas tree",   "device_name": "LAWN PLUG NAME", "socket": 1, "max_gust_mph": 20, "script_controlled": true,
                     "restore_after_minutes": 30},
-    "house":       {"label": "House lights",     "device_name": "Christmas lights", "socket": 1, "max_gust_mph": 25},
+    "house":       {"label": "House lights",     "device_name": "Christmas lights", "socket": 1, "max_gust_mph": 25, "restore_after_minutes": 30},
     "lawn_power":  {"label": "Lawn power (extension cord)", "device_name": "Christmas lights", "socket": 2, "max_gust_mph": 20,
                     "powers": ["inflatables", "tree"], "restore_after_minutes": 30}
   },

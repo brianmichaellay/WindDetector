@@ -10,8 +10,8 @@ and emails you about it.
 | 4:35–9:25pm, every 5 min | Checks the latest gust from the Weather Underground stations and KBDU and uses the highest one. Over 15 mph → inflatables off. Over 20 → tree off, then the lawn power (Christmas lights socket 2, the extension cord) off. Over 25 → house lights off. Emails you when anything is shut off. |
 | 9:25pm | Turns the tree and inflatables off, before the Govee timer cuts the lawn power at 9:30. |
 
-Outlets with `restore_after_minutes` (inflatables, tree, lawn power) **come back on after 30 minutes without a
-reading over their limit**; lawn power is restored first so the lawn plug can reconnect. Others (house lights)
+Outlets with `restore_after_minutes` (all four) **come back on after 30 minutes without a
+reading over their limit**; lawn power is restored first so the lawn plug can reconnect. Outlets without it
 stay off for the rest of the night. You get an email each time something is shut off or comes back on.
 If no station has a usable reading for `no_data_minutes` (15), you get an email and outlets with
 `shutoff_without_data` (the inflatables) are turned off; when readings return you get another email and they come
