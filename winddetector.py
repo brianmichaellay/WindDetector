@@ -399,6 +399,7 @@ def do_monitor(cfg, state, dry_run, lookback=True):
     if not state.get("lights_on_done"):
         lights_on_decision(cfg, state, govee, readings, dry_run)
     check_gust(cfg, state, govee, readings, dry_run)
+    restore_calm_outlets(cfg, state, govee, readings, dry_run)
 
     # Retry script-controlled outlets whose turn-on command failed.
     if state.get("lights_on_done"):
@@ -432,6 +433,8 @@ def lights_on_decision(cfg, state, govee, readings, dry_run):
         if gust > o["max_gust_mph"]:
             # Make sure it's off, in case the plug came back on in its last state.
             st.update(tripped=True, reason="lights-on", gust_mph=round(gust, 1),
+                      at=datetime.now().isoformat(timespec="seconds"),
+                      last_over_at=datetime.now().isoformat(timespec="seconds"),
                       off_ok=switch(govee, o, False, dry_run), on_ok=False)
             lines.append("  %-20s OFF (limit %d mph)" % (o["label"] + ":", o["max_gust_mph"]))
         else:
@@ -462,6 +465,43 @@ def do_evening_off(cfg, state, dry_run):
             st["evening_off_ok"] = switch(govee, o, False, dry_run)
 
 
+def restore_calm_outlets(cfg, state, govee, readings, dry_run):
+    """Turn wind-tripped outlets back on once they've gone restore_after_minutes without a reading over
+    their limit. Feeders (e.g. lawn power) come back first; downstream plugs then need time to reconnect."""
+    outlets = cfg["outlets"]
+    gust = max(r[1] for r in readings)
+    now = datetime.now()
+    ready = []
+    for key, o in outlets.items():
+        st = state["outlets"].get(key, {})
+        mins = o.get("restore_after_minutes")
+        if not mins or not st.get("tripped") or st.get("reason") not in ("gust", "lights-on"):
+            continue
+        calm_since = datetime.fromisoformat(st.get("last_over_at") or st["at"])
+        if gust <= o["max_gust_mph"] and now - calm_since >= timedelta(minutes=mins):
+            ready.append(key)
+    if not ready:
+        return
+
+    restored, feeder_restored = [], False
+    for key in sorted(ready, key=lambda k: 0 if outlets[k].get("powers") else 1):
+        o = outlets[key]
+        if unpowered(cfg, state, key):
+            continue  # its feeder isn't calm long enough yet
+        if feeder_restored and not dry_run and not govee.wait_online(o["device_name"], cfg["online_wait_seconds"]):
+            continue  # try again next run
+        if switch(govee, o, True, dry_run):
+            state["outlets"][key] = {"on_ok": True, "restored_at": now.isoformat(timespec="seconds")}
+            restored.append(o)
+            feeder_restored = feeder_restored or bool(o.get("powers"))
+    if restored:
+        send_email(cfg, "Wind calmed: %s back on" % ", ".join(o["label"].lower() for o in restored),
+                   "No gusts over the limit for %d minutes.\n\nTurned back on:\n%s\n\nAll readings:\n%s"
+                   % (restored[0]["restore_after_minutes"],
+                      "\n".join("  %s (limit %d mph)" % (o["label"], o["max_gust_mph"]) for o in restored),
+                      describe(readings)), dry_run)
+
+
 def describe(readings):
     return "\n".join("  %s: %.0f mph at %s" % (label, mph, t.strftime("%-I:%M%p").lower())
                      for label, mph, t in readings)
@@ -477,14 +517,17 @@ def check_gust(cfg, state, govee, readings, dry_run):
     state["last_gust_source"] = source
     state["last_observation"] = observed_at.isoformat()
 
+    now = datetime.now().isoformat(timespec="seconds")
     tripped = []
     for key, o in outlets.items():
         st = state["outlets"].setdefault(key, {})
-        if st.get("tripped") or gust <= o["max_gust_mph"]:
+        if gust <= o["max_gust_mph"]:
+            continue
+        if st.get("tripped"):
+            st["last_over_at"] = now  # restarts its calm timer
             continue
         ok = switch(govee, o, False, dry_run)
-        st.update(tripped=True, reason="gust", gust_mph=round(gust, 1),
-                  at=datetime.now().isoformat(timespec="minutes"), off_ok=ok)
+        st.update(tripped=True, reason="gust", gust_mph=round(gust, 1), at=now, last_over_at=now, off_ok=ok)
         tripped.append(key)
 
     if tripped:
@@ -499,18 +542,24 @@ def check_gust(cfg, state, govee, readings, dry_run):
             else:
                 result = "FAILED to turn off - retrying every 5 minutes"
             lines.append("  %s (limit %d mph): %s" % (outlets[key]["label"], outlets[key]["max_gust_mph"], result))
-        body = ("%s reported gusts of %.0f mph at %s.\n\nShut off:\n%s\n\n"
-                "These will stay off for the rest of tonight.\n\nAll readings:\n%s"
-                % (source, gust, observed_at.strftime("%-I:%M%p").lower(), "\n".join(lines),
+        restore = [outlets[k] for k in tripped if outlets[k].get("restore_after_minutes")]
+        if restore:
+            footer = ("%s will come back on after %d minutes without gusts over the limit; anything else "
+                      "stays off for the rest of tonight."
+                      % (", ".join(o["label"] for o in restore), restore[0]["restore_after_minutes"]))
+        else:
+            footer = "These will stay off for the rest of tonight."
+        body = ("%s reported gusts of %.0f mph at %s.\n\nShut off:\n%s\n\n%s\n\nAll readings:\n%s"
+                % (source, gust, observed_at.strftime("%-I:%M%p").lower(), "\n".join(lines), footer,
                    describe(readings)))
         send_email(cfg, "Wind shutoff: gusts %.0f mph" % gust, body, dry_run)
 
 
 def windy_predicted(cfg, state):
-    """True when the forecast gust exceeds the limit of any outlet that is still on."""
+    """True when the forecast gust exceeds the limit of a fast_checks outlet that is currently on."""
     gust = state.get("forecast_gust_mph")
     limits = [o["max_gust_mph"] for k, o in cfg["outlets"].items()
-              if not state["outlets"].get(k, {}).get("tripped")]
+              if o.get("fast_checks") and not state["outlets"].get(k, {}).get("tripped")]
     return gust is not None and bool(limits) and gust > min(limits)
 
 

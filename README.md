@@ -10,8 +10,10 @@ and emails you about it.
 | 4:35–9:25pm, every 5 min | Checks the latest gust from the Weather Underground stations and KBDU and uses the highest one. Over 15 mph → inflatables off. Over 20 → tree off, then the lawn power (Christmas lights socket 2, the extension cord) off. Over 25 → house lights off. Emails you when anything is shut off. |
 | 9:25pm | Turns the tree and inflatables off, before the Govee timer cuts the lawn power at 9:30. |
 
-Anything shut off by wind **stays off for the rest of the night** (no inflating/deflating cycles).
-When the prediction says gusts will exceed the limit of an outlet that's still on, each 5-minute run keeps
+Outlets with `restore_after_minutes` (inflatables, tree, lawn power) **come back on after 30 minutes without a
+reading over their limit**; lawn power is restored first so the lawn plug can reconnect. Others (house lights)
+stay off for the rest of the night. You get an email each time something is shut off or comes back on.
+When the prediction says gusts will exceed the inflatables' limit (`fast_checks`) and they're on, each 5-minute run keeps
 checking every `windy_check_seconds` (60) for up to `windy_run_seconds` (240, i.e. 4 checks), so the wind is checked about
 every minute. A lock file stops runs from overlapping.
 The "Christmas lights" plug (house + lawn power) keeps its Govee app timers (on 4:30pm, off 9:30pm). The lawn
