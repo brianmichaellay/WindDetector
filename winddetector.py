@@ -477,6 +477,8 @@ def restore_calm_outlets(cfg, state, govee, readings, dry_run):
         mins = o.get("restore_after_minutes")
         if not mins or not st.get("tripped") or st.get("reason") not in ("gust", "lights-on"):
             continue
+        if not (st.get("last_over_at") or st.get("at")):  # saved by an older version: start the timer now
+            st["last_over_at"] = now.isoformat(timespec="seconds")
         calm_since = datetime.fromisoformat(st.get("last_over_at") or st["at"])
         if gust <= o["max_gust_mph"] and now - calm_since >= timedelta(minutes=mins):
             ready.append(key)
